@@ -7,6 +7,7 @@ interface ResultScreenProps {
   levelSparks: number;
   totalSparks: number;
   bestLevel: number;
+  flawless?: boolean;
   onRetry: () => void;
   onNext: () => void;
   onHome: () => void;
@@ -19,6 +20,7 @@ export function ResultScreen({
   levelSparks,
   totalSparks,
   bestLevel,
+  flawless,
   onRetry,
   onNext,
   onHome,
@@ -56,6 +58,13 @@ export function ResultScreen({
             <span className="font-display font-extrabold text-gold-600 tabular-nums">{totalSparks.toLocaleString()}</span>
           </div>
         </div>
+
+        {win && flawless && (
+          <div className="mt-3 flex items-center gap-2 rounded-2xl bg-gold-50 border border-gold-300 px-3 py-2.5">
+            <span className="text-lg">🏅</span>
+            <p className="text-xs font-bold text-gold-700 text-left">Flawless Victory badge earned — not a single heart lost!</p>
+          </div>
+        )}
 
         {win && (
           <div className="mt-3 flex items-center gap-2 rounded-2xl bg-meadow-50 border border-meadow-200 px-3 py-2.5">

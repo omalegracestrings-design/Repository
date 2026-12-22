@@ -101,10 +101,10 @@ export function levelDef(index: number): LevelDef {
   const n = Math.max(0, index);
   return {
     index: n,
-    cols: Math.min(17, 13 + Math.floor(n / 3) * 2),
-    rows: 13,
-    enemies: Math.min(8, 2 + Math.floor(n / 2)),
-    blockDensity: Math.min(0.72, 0.5 + n * 0.03),
+    cols: Math.min(21, 15 + Math.floor(n / 2) * 2),
+    rows: Math.min(21, 13 + Math.floor(n / 3) * 2),
+    enemies: Math.min(14, 2 + Math.floor(n * 0.8)),
+    blockDensity: Math.min(0.8, 0.55 + n * 0.03),
     sparks: 60 + n * 25,
   };
 }

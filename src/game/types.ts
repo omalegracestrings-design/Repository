@@ -23,6 +23,14 @@ export interface Bomb {
   moving: Vec | null;
 }
 
+export interface GameEvents {
+  onEnemyKilled?: () => void;
+  onBlockBroken?: () => void;
+  onChain?: (chainLength: number) => void;
+  onLevelClear?: () => void;
+  onHurt?: () => void;
+}
+
 export interface Explosion {
   cells: { x: number; y: number; dir: number; edge: boolean }[];
   life: number;

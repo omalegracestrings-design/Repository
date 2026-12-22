@@ -10,18 +10,28 @@ import {
   type EnemyKind,
   type Explosion,
   type FloatText,
+  type GameEvents,
   type Particle,
   type PowerUp,
   type TileKind,
   type Vec,
 } from './types';
 import { LEVEL_THEMES, levelDef, type LevelTheme } from './levels';
+import type { Hero } from './heroes';
 
 export interface GameCallbacks {
   onScore: (amount: number, at: Vec) => void;
   onDeath: () => void;
   onLevelClear: () => void;
   onCoin?: (value: number) => void;
+}
+
+interface AutoState {
+  path: Vec[];
+  target: 'coin' | 'enemy' | 'powerup' | 'safe' | null;
+  stuckTimer: number;
+  lastPos: Vec;
+  bombCooldown: number;
 }
 
 const DIRS: Vec[] = [
@@ -64,6 +74,12 @@ export class Game {
   heldDir: Vec | null = null;
   heldKeys = new Set<string>();
   bombRequested = false;
+  auto = false;
+  hero: Hero | null = null;
+  events: GameEvents = {};
+  private chainCount = 0;
+  private chainCounter = 0;
+  private autoState: AutoState = { path: [], target: null, stuckTimer: 0, lastPos: { x: 1, y: 1 }, bombCooldown: 0 };
 
   levelSparks = 0;
   cleared = false;
@@ -85,10 +101,12 @@ export class Game {
     this.cb = cb;
   }
 
-  startLevel(levelIndex: number, sparksCarried: number, hp: number, maxBombs: number, bombRange: number, speed: number) {
+  startLevel(levelIndex: number, sparksCarried: number, hp: number, maxBombs: number, bombRange: number, speed: number, hero: Hero | null, events: GameEvents) {
     const def = levelDef(levelIndex);
     this.levelIndex = levelIndex;
     this.theme = LEVEL_THEMES[levelIndex % LEVEL_THEMES.length];
+    this.hero = hero;
+    this.events = events;
     this.cols = def.cols;
     this.rows = def.rows;
     this.levelSparks = 0;
@@ -107,6 +125,8 @@ export class Game {
     this.floats = [];
     this.invuln = 2;
     this.blocked = true;
+
+    this.autoState = { path: [], target: null, stuckTimer: 0, lastPos: { x: 1, y: 1 }, bombCooldown: 0 };
 
     this.generateLevel(def.enemies, def.blockDensity);
     this.resize();
@@ -238,10 +258,14 @@ export class Game {
       this.bombRequested = false;
       this.placeBomb();
     }
+    if (this.auto) this.autoState.bombCooldown = Math.max(0, this.autoState.bombCooldown - dt);
     if (this.shake > 0) this.shake = Math.max(0, this.shake - dt * 3);
     if (this.invuln > 0) this.invuln -= dt;
 
+    this.autoState.lastPos = { x: this.player.x, y: this.player.y };
+
     this.updatePlayer(dt);
+    if (this.auto) this.updateAuto(dt);
     this.updateEnemies(dt);
     this.updateBombs(dt);
     this.updateExplosions(dt);
@@ -251,11 +275,13 @@ export class Game {
 
     if (!this.cleared && this.enemies.every((e) => !e.alive)) {
       this.cleared = true;
+      this.events.onLevelClear?.();
       this.cb.onLevelClear();
     }
   }
 
   private updatePlayer(dt: number) {
+    if (this.auto) this.driveAuto();
     let dir: Vec | null = this.heldDir;
     if (!dir && this.heldKeys.size) {
       const up = this.heldKeys.has('ArrowUp') || this.heldKeys.has('w');
@@ -304,11 +330,206 @@ export class Game {
     return true;
   }
 
+  // ---------- auto-play AI ----------
+
+  /** Cells a bomb dropped at (bx,by) with range r would hit (ignoring walls' stopping). */
+  private blastCells(bx: number, by: number, r: number): Set<string> {
+    const s = new Set<string>([`${bx},${by}`]);
+    for (const d of DIRS) {
+      for (let i = 1; i <= r; i++) {
+        const x = bx + d.x * i;
+        const y = by + d.y * i;
+        const t = tileAt(this.tiles, x, y);
+        if (t === 'wall') break;
+        s.add(`${x},${y}`);
+        if (t === 'block') break;
+      }
+    }
+    return s;
+  }
+
+  /** True if the tile is inside a live bomb's future blast. */
+  private isDangerous(x: number, y: number): boolean {
+    for (const b of this.bombs) {
+      if (this.blastCells(b.pos.x, b.pos.y, b.range).has(`${x},${y}`)) return true;
+    }
+    return false;
+  }
+
+  /** BFS over walkable tiles; blocked tiles count as impassable. */
+  private bfs(from: Vec, isTarget: (x: number, y: number) => boolean, maxDepth = 220): Vec[] | null {
+    const key = (x: number, y: number) => `${x},${y}`;
+    const walkable = (x: number, y: number) => {
+      const t = tileAt(this.tiles, x, y);
+      if (t !== 'ground' && t !== 'grass') return false;
+      if (this.bombs.some((b) => b.pos.x === x && b.pos.y === y)) return false;
+      return true;
+    };
+    const start = { x: Math.round(from.x), y: Math.round(from.y) };
+    const prev = new Map<string, string | null>([[key(start.x, start.y), null]]);
+    const queue: Vec[] = [start];
+    let head = 0;
+    while (head < queue.length && queue.length < maxDepth * 4) {
+      const cur = queue[head++];
+      if (key(cur.x, cur.y) !== key(start.x, start.y) && isTarget(cur.x, cur.y)) {
+        const path: Vec[] = [];
+        let k: string | null = key(cur.x, cur.y);
+        while (k && k !== key(start.x, start.y)) {
+          const [px, py] = k.split(',').map(Number);
+          path.push({ x: px, y: py });
+          k = prev.get(k) ?? null;
+        }
+        return path.reverse();
+      }
+      for (const d of DIRS) {
+        const nx = cur.x + d.x;
+        const ny = cur.y + d.y;
+        const nk = key(nx, ny);
+        if (prev.has(nk) || !walkable(nx, ny)) continue;
+        prev.set(nk, key(cur.x, cur.y));
+        queue.push({ x: nx, y: ny });
+      }
+    }
+    return null;
+  }
+
+  /** Follow the precomputed step path by setting heldDir each frame. */
+  private followPath(): boolean {
+    const st = this.autoState;
+    if (st.path.length === 0) return false;
+    const next = st.path[0];
+    const dx = next.x - this.player.x;
+    const dy = next.y - this.player.y;
+    if (Math.abs(dx) < 0.15 && Math.abs(dy) < 0.15) {
+      st.path.shift();
+      return this.followPath();
+    }
+    this.heldDir = Math.abs(dx) > Math.abs(dy) ? { x: Math.sign(dx), y: 0 } : { x: 0, y: Math.sign(dy) };
+    return true;
+  }
+
+  private driveAuto() {
+    const st = this.autoState;
+    const px = Math.round(this.player.x);
+    const py = Math.round(this.player.y);
+
+    // stuck detection: replan if not progressing
+    if (Math.abs(this.player.x - st.lastPos.x) + Math.abs(this.player.y - st.lastPos.y) < 0.02) {
+      st.stuckTimer += 1;
+    } else {
+      st.stuckTimer = 0;
+    }
+    if (st.stuckTimer > 90) {
+      st.path = [];
+      st.stuckTimer = 0;
+    }
+
+    // 1. in danger: flee to the nearest safe tile
+    if (this.isDangerous(px, py)) {
+      const safe = this.bfs(this.player, (x, y) => !this.isDangerous(x, y));
+      if (safe && safe.length) {
+        st.path = safe;
+        st.target = 'safe';
+        this.followPath();
+        return;
+      }
+    }
+
+    // 2. follow current plan
+    if (st.path.length > 0) {
+      const next = st.path[0];
+      if (this.isDangerous(next.x, next.y)) st.path = [];
+      else if (this.followPath()) return;
+    }
+
+    // 3. adjacent enemy: bomb it if we can escape
+    const enemyNear = this.enemies.some(
+      (e) => e.alive && Math.abs(e.pos.x - px) + Math.abs(e.pos.y - py) <= 1
+    );
+    if (enemyNear && st.bombCooldown <= 0 && this.bombs.length < this.maxBombs) {
+      const escape = this.bfs({ x: px, y: py }, (x, y) => !this.isDangerous(x, y));
+      if (escape && escape.length) {
+        this.bombs.push({ pos: { x: px, y: py }, timer: BOMB_FUSE, range: this.bombRange, moving: null });
+        st.bombCooldown = 1.2;
+        st.path = escape;
+        st.target = 'safe';
+        this.followPath();
+        return;
+      }
+    }
+
+    // 4. target selection: powerup > coin > enemy (bomb the block in front of it)
+    const wantsPower = this.hp <= 2;
+    const pickPower = this.bfs(this.player, (x, y) => this.powerups.some((p) => p.pos.x === x && p.pos.y === y));
+    if (pickPower && pickPower.length) {
+      st.path = pickPower;
+      st.target = 'powerup';
+      this.followPath();
+      return;
+    }
+    const coinPath = this.bfs(this.player, (x, y) => this.coins.some((c) => c.pos.x === x && c.pos.y === y));
+    if (coinPath && coinPath.length) {
+      st.path = coinPath;
+      st.target = 'coin';
+      this.followPath();
+      return;
+    }
+    const enemyPath = this.bfs(this.player, (x, y) =>
+      this.enemies.some((e) => e.alive && Math.abs(e.pos.x - x) + Math.abs(e.pos.y - y) <= 1)
+    );
+    if (enemyPath && enemyPath.length) {
+      if (enemyPath.length === 1 && st.bombCooldown <= 0 && this.bombs.length < this.maxBombs) {
+        const escape = this.bfs(this.player, (x, y) => !this.isDangerous(x, y));
+        if (escape && escape.length) {
+          this.bombs.push({ pos: { x: px, y: py }, timer: BOMB_FUSE, range: this.bombRange, moving: null });
+          st.bombCooldown = 1.2;
+          st.path = escape;
+          st.target = 'safe';
+          this.followPath();
+          return;
+        }
+      }
+      st.path = enemyPath;
+      st.target = 'enemy';
+      this.followPath();
+      return;
+    }
+
+    // 5. nothing reachable: bomb a nearby block to open the maze
+    if (st.bombCooldown <= 0 && this.bombs.length < this.maxBombs) {
+      const blockAdj = this.bfs(this.player, (x, y) =>
+        DIRS.some((d) => tileAt(this.tiles, x + d.x, y + d.y) === 'block')
+      );
+      if (blockAdj && blockAdj.length <= 3) {
+        const escape = this.bfs({ x: px, y: py }, (x, y) => !this.isDangerous(x, y));
+        if (escape && escape.length) {
+          this.bombs.push({ pos: { x: px, y: py }, timer: BOMB_FUSE, range: this.bombRange, moving: null });
+          st.bombCooldown = 1.5;
+          st.path = escape;
+          st.target = 'safe';
+          this.followPath();
+          return;
+        }
+      }
+      if (blockAdj && blockAdj.length) {
+        st.path = blockAdj;
+        st.target = 'safe';
+        this.followPath();
+        return;
+      }
+    }
+
+    // 6. wander to keep unstuck
+    this.heldDir = DIRS[rnd(4)];
+  }
+
+
   private hurt() {
     this.hp -= 1;
     this.invuln = 2;
     this.shake = 0.6;
     this.spawnBurst(this.player, 8, '#E85D5D');
+    this.events.onHurt?.();
     if (this.hp <= 0) {
       this.dead = true;
       this.blocked = true;
@@ -366,7 +587,11 @@ export class Game {
   private updateBombs(dt: number) {
     for (const b of [...this.bombs]) {
       b.timer -= dt;
-      if (b.timer <= 0) this.detonate(b);
+      if (b.timer <= 0) {
+        this.chainCounter = 0;
+        this.detonate(b);
+        if (this.chainCounter >= 2) this.events.onChain?.(this.chainCounter);
+      }
     }
   }
 
@@ -379,6 +604,7 @@ export class Game {
   }
 
   private detonate(bomb: Bomb) {
+    this.chainCounter++;
     this.bombs = this.bombs.filter((x) => x !== bomb);
     const cells: { x: number; y: number; dir: number; edge: boolean }[] = [{ x: bomb.pos.x, y: bomb.pos.y, dir: -1, edge: false }];
     const chains: Bomb[] = [];
@@ -415,6 +641,7 @@ export class Game {
         this.spawnBurst(e.pos, 12, '#F87171');
         this.addSparks(25, e.pos);
         this.floats.push({ pos: { ...e.pos }, text: '+25', life: 1, color: '#B45309' });
+        this.events.onEnemyKilled?.();
       }
     }
 
@@ -427,6 +654,7 @@ export class Game {
   private breakBlock(x: number, y: number) {
     this.tiles[y][x] = 'ground';
     this.spawnBurst({ x, y }, 14, this.theme.blockBody);
+    this.events.onBlockBroken?.();
     // chance to reveal pickup
     const roll = Math.random();
     if (roll < 0.1) this.coins.push({ pos: { x, y }, value: 25, bob: 0 });
@@ -837,6 +1065,11 @@ function drawEnemy(ctx: CanvasRenderingContext2D, e: Enemy) {
 
 function drawPlayer(ctx: CanvasRenderingContext2D, g: Game, th: LevelTheme) {
   const p = g.player;
+  const hero = g.hero;
+  const headColor = hero?.headColor ?? '#FFE0B2';
+  const headShade = hero?.headColor ?? '#FFCC80';
+  const helmetColor = hero?.helmetColor ?? '#F59E0B';
+  const bodyColor = hero?.bodyColor ?? '#2D6DB5';
   const cx = p.x * TILE + TILE / 2;
   const cy = p.y * TILE + TILE / 2 + Math.sin(g.time * 8) * 1.2;
   const blink = g.invuln > 0 && Math.floor(g.time * 12) % 2 === 0;
@@ -849,19 +1082,19 @@ function drawPlayer(ctx: CanvasRenderingContext2D, g: Game, th: LevelTheme) {
   ctx.fill();
 
   // body (round overalls guy)
-  ctx.fillStyle = '#2D6DB5';
+  ctx.fillStyle = bodyColor;
   roundRect(ctx, cx - 12, cy - 6, 24, 18, 9);
   ctx.fill();
   // head
   const hg = ctx.createLinearGradient(cx, cy - 24, cx, cy - 6);
-  hg.addColorStop(0, '#FFE0B2');
-  hg.addColorStop(1, '#FFCC80');
+  hg.addColorStop(0, headColor);
+  hg.addColorStop(1, headShade);
   ctx.fillStyle = hg;
   ctx.beginPath();
   ctx.arc(cx, cy - 13, 11, 0, Math.PI * 2);
   ctx.fill();
   // helmet
-  ctx.fillStyle = '#F59E0B';
+  ctx.fillStyle = helmetColor;
   ctx.beginPath();
   ctx.arc(cx, cy - 15, 11.5, Math.PI, 0);
   ctx.fill();

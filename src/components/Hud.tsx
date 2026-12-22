@@ -1,4 +1,4 @@
-import { Coins, Flame, Gauge, Heart, Plus, Sparkles, Bomb as BombIcon } from 'lucide-react';
+import { Bot, Coins, Flame, Gauge, Heart, Plus, Sparkles, Bomb as BombIcon } from 'lucide-react';
 
 interface HudProps {
   sparks: number;
@@ -13,6 +13,7 @@ interface HudProps {
   targetSparks: number;
   enemiesLeft: number;
   gained: number | null;
+  auto?: boolean;
 }
 
 export function Hud({
@@ -28,6 +29,7 @@ export function Hud({
   targetSparks,
   enemiesLeft,
   gained,
+  auto,
 }: HudProps) {
   const pct = Math.min(100, Math.round((levelSparks / targetSparks) * 100));
   return (
@@ -52,6 +54,12 @@ export function Hud({
         <div className="flex items-center gap-2 rounded-full bg-white/90 shadow-soft px-3 py-1.5 border border-cream-300">
           <span className="text-[11px] font-bold text-stone-500">LV {level + 1}</span>
           <span className="text-[11px] font-extrabold text-meadow-700">{levelName}</span>
+          {auto && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-meadow-100 px-1.5 py-0.5">
+              <Bot className="w-3 h-3 text-meadow-700" />
+              <span className="text-[9px] font-extrabold text-meadow-800">AUTO</span>
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-2 text-[11px] font-bold text-stone-600">
           <span className="inline-flex items-center gap-1">

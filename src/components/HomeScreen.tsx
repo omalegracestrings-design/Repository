@@ -1,5 +1,7 @@
 import { useEffect, useRef } from 'react';
-import { Coins, Crown, Play, Trophy } from 'lucide-react';
+import { Bot, Coins, Crown, Play, Trophy, UserRound } from 'lucide-react';
+import { heroById } from '@/game/heroes';
+import { AchievementsPanel } from '@/components/AchievementsPanel';
 
 export interface LeaderRow {
   id: string;
@@ -12,13 +14,31 @@ interface HomeScreenProps {
   playerName: string;
   sparks: number;
   bestLevel: number;
+  heroId: string;
+  autoPlay: boolean;
+  achievements: Set<string>;
   leaders: LeaderRow[];
   onPlay: () => void;
   onNameChange: (name: string) => void;
+  onOpenHeroes: () => void;
+  onToggleAuto: () => void;
 }
 
-export function HomeScreen({ playerName, sparks, bestLevel, leaders, onPlay, onNameChange }: HomeScreenProps) {
+export function HomeScreen({
+  playerName,
+  sparks,
+  bestLevel,
+  heroId,
+  autoPlay,
+  achievements,
+  leaders,
+  onPlay,
+  onNameChange,
+  onOpenHeroes,
+  onToggleAuto,
+}: HomeScreenProps) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const hero = heroById(heroId);
 
   useEffect(() => {
     const el = inputRef.current;
@@ -48,7 +68,7 @@ export function HomeScreen({ playerName, sparks, bestLevel, leaders, onPlay, onN
           CRYPTO <span className="text-shimmer">BLASTERS</span>
         </h1>
         <p className="mt-2 text-center text-stone-600 font-semibold text-sm leading-relaxed">
-          Blast through meadows, ruins and caves. Defeat every foe, crack open the blocks and collect golden Sparks.
+          Blast through meadows, ruins and caves. Pick a hero, sit back with Auto Play, or take the wheel yourself.
         </p>
 
         <div className="mt-6 w-full flex items-center gap-3">
@@ -84,12 +104,59 @@ export function HomeScreen({ playerName, sparks, bestLevel, leaders, onPlay, onN
         </div>
 
         <button
+          onClick={onOpenHeroes}
+          className="mt-4 w-full rounded-2xl bg-white shadow-soft border border-cream-300 p-3 flex items-center gap-3 active:scale-[0.98] transition-transform text-left"
+        >
+          <span
+            className="w-11 h-11 rounded-full border-2 border-white shadow-soft shrink-0"
+            style={{ background: `linear-gradient(180deg, ${hero.helmetColor} 45%, ${hero.headColor} 45%)` }}
+          />
+          <span className="flex-1 min-w-0">
+            <span className="block text-[10px] font-bold uppercase tracking-wide text-stone-400">Your hero</span>
+            <span className="block font-display font-extrabold text-stone-800 truncate">{hero.name} · {hero.title}</span>
+          </span>
+          <UserRound className="w-5 h-5 text-stone-300" />
+        </button>
+
+        <button
+          onClick={onToggleAuto}
+          className={`mt-3 w-full rounded-2xl p-3 flex items-center gap-3 border-2 transition-all active:scale-[0.98] text-left ${
+            autoPlay ? 'bg-meadow-50 border-meadow-400' : 'bg-white border-cream-300 shadow-soft'
+          }`}
+        >
+          <span
+            className={`w-11 h-11 rounded-full flex items-center justify-center shrink-0 ${
+              autoPlay ? 'bg-meadow-500 text-white' : 'bg-cream-200 text-stone-400'
+            }`}
+          >
+            <Bot className="w-6 h-6" />
+          </span>
+          <span className="flex-1">
+            <span className="block text-[10px] font-bold uppercase tracking-wide text-stone-400">Play style</span>
+            <span className="block font-display font-extrabold text-stone-800">
+              {autoPlay ? 'Auto Play — your hero fights alone' : 'Manual — you control the hero'}
+            </span>
+          </span>
+          <span
+            className={`w-11 h-6 rounded-full relative transition-colors ${autoPlay ? 'bg-meadow-500' : 'bg-stone-300'}`}
+          >
+            <span
+              className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${
+                autoPlay ? 'left-[22px]' : 'left-0.5'
+              }`}
+            />
+          </span>
+        </button>
+
+        <button
           onClick={onPlay}
-          className="mt-6 w-full rounded-2xl bg-gradient-to-b from-meadow-400 to-meadow-600 text-white font-display font-extrabold text-xl py-4 shadow-lift border-b-4 border-meadow-800 active:translate-y-0.5 active:border-b-2 transition-all flex items-center justify-center gap-2"
+          className="mt-5 w-full rounded-2xl bg-gradient-to-b from-meadow-400 to-meadow-600 text-white font-display font-extrabold text-xl py-4 shadow-lift border-b-4 border-meadow-800 active:translate-y-0.5 active:border-b-2 transition-all flex items-center justify-center gap-2"
         >
           <Play className="w-6 h-6 fill-white" />
           {bestLevel > 0 ? `CONTINUE - LEVEL ${bestLevel + 1}` : 'START ADVENTURE'}
         </button>
+
+        <AchievementsPanel unlocked={achievements} />
 
         <div className="mt-8 w-full">
           <div className="flex items-center gap-2 px-1 mb-2">
