@@ -5,7 +5,7 @@ import { Hud } from '@/components/Hud';
 import { TouchControls } from '@/components/TouchControls';
 import { HomeScreen, type LeaderRow } from '@/components/HomeScreen';
 import { ResultScreen } from '@/components/ResultScreen';
-import { supabase, type PlayerRow } from '@/lib/supabase';
+import { supabase } from '@/lib/supabase';
 import { usePersistentState } from '@/lib/usePersistentState';
 
 type Screen = 'home' | 'game';
@@ -56,11 +56,15 @@ export default function App() {
   const saveToServer = useCallback(
     async (name: string, total: number, best: number) => {
       try {
-        const row: PlayerRow = { id: getDeviceId(), name, sparks: total, best_level: best };
-        const { error } = await supabase.from('players').upsert(row, { onConflict: 'id' });
+        const { error } = await supabase.rpc('save_progress', {
+          p_id: getDeviceId(),
+          p_name: name,
+          p_sparks: total,
+          p_best: best,
+        });
         if (error) throw error;
       } catch {
-        // offline or blocked — local progress is kept
+        // offline, rate limited, or rejected value — local progress is kept
       }
     },
     []
